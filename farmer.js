@@ -469,18 +469,90 @@
             <td style="font-size:11px;color:var(--dim)">Rs ${esc(r.min)}–${esc(r.max)}</td>
             <td style="font-size:11px;color:var(--dim)">${esc(r.date)}</td></tr>`).join('') + '</tbody>';
       if ($('nearby-section')) $('nearby-section').style.display = 'none';
-      if (mapWrap) mapWrap.style.display = 'none';
       setStat('Live', 'Agmarknet via data.gov.in');
+      renderStateChart(f.crop, state, district, j.scope === 'district' ? j.rows : []);
     } else {
       if (j?.live && !j.rows?.length) toast(`No live mandi prices found for ${f.crop || 'this crop'} in ${state} today.`);
       if (origRenderMandi) origRenderMandi();
       title.textContent = 'Mandi Rates — Sample Data';
       desc.textContent = 'Example prices to show the layout. These are NOT today’s prices.';
       if (tag) { tag.textContent = 'Sample · not live'; tag.style.color = '#b45309'; }
-      if (mapWrap) mapWrap.style.display = '';
       setStat('Sample', j?.reason || 'Live source not connected');
+      chartBox().innerHTML = '<div class="fx-muted">Live prices are not available right now, so no market comparison is shown.</div>';
     }
+    // The old all-India map used fixed sample pins (Delhi, Punjab, Gujarat…): always hidden now.
+    if (mapWrap) mapWrap.style.display = 'none';
   };
+
+  // ── state-wide price comparison (replaces the India map) ──
+  function chartBox() {
+    let box = $('fx-mandi-chart');
+    if (!box) {
+      box = el('div', { id: 'fx-mandi-chart', class: 'fx-chart' });
+      const anchor = $('india-map')?.closest('div') || $('mandi-table');
+      anchor.parentNode.insertBefore(box, anchor);
+    }
+    return box;
+  }
+
+  let chartReq = 0;
+  async function renderStateChart(crop, state, district, districtRows) {
+    const box = chartBox();
+    if (!crop) {
+      box.innerHTML = `<div class="fx-chart-title">Market comparison — ${esc(state)}</div><div class="fx-muted">Choose a crop in the form above to compare today's prices across ${esc(state)}.</div>`;
+      return;
+    }
+    const my = ++chartReq;
+    box.innerHTML = `<div class="fx-chart-title">${esc(crop)} prices across ${esc(state)} today</div><div class="fx-muted">Loading markets…</div>`;
+    let rows = [];
+    try {
+      const r = await fetch('/api/mandi?' + new URLSearchParams({ state, commodity: crop }));
+      const j = r.ok ? await r.json() : null;
+      if (j?.live) rows = j.rows || [];
+    } catch (_) {}
+    if (my !== chartReq) return; // a newer request replaced this one
+
+    // one bar per market (highest modal if a market lists several varieties); make sure the farmer's district shows
+    const key = x => `${x.market}|${x.district}`;
+    const best = new Map();
+    for (const x of [...rows, ...districtRows]) if (x.modal && (!best.has(key(x)) || best.get(key(x)).modal < x.modal)) best.set(key(x), x);
+    const all = [...best.values()].sort((a, b) => b.modal - a.modal);
+    if (!all.length) {
+      box.innerHTML = `<div class="fx-chart-title">${esc(crop)} prices across ${esc(state)} today</div><div class="fx-muted">No markets in ${esc(state)} reported ${esc(crop)} prices today.</div>`;
+      return;
+    }
+    const d = (district || '').toLowerCase();
+    const isMine = x => d && (x.district.toLowerCase().includes(d) || x.market.toLowerCase().includes(d));
+    let shown = all.slice(0, 15);
+    for (const x of all) if (isMine(x) && !shown.includes(x)) shown.push(x);
+    shown = shown.sort((a, b) => b.modal - a.modal);
+
+    const avg = a => Math.round(a.reduce((s, x) => s + x.modal, 0) / a.length);
+    const mine = all.filter(isMine);
+    const lo = Math.min(...shown.map(x => x.min || x.modal)), hi = Math.max(...shown.map(x => x.max || x.modal));
+    const span = Math.max(1, hi - lo);
+    const pct = v => Math.max(2, ((v - lo) / span) * 100);
+    const fmt = v => '₹' + Number(v).toLocaleString('en-IN');
+
+    box.innerHTML = `
+      <div class="fx-chart-title">${esc(crop)} prices across ${esc(state)} today</div>
+      <div class="fx-chart-stats">
+        <span><b>${all.length}</b> markets reporting</span>
+        <span>${esc(state)} average <b>${fmt(avg(all))}</b></span>
+        ${mine.length ? `<span>${esc(district)} average <b>${fmt(avg(mine))}</b></span>` : ''}
+        <span>Best: <b>${fmt(all[0].modal)}</b> at ${esc(all[0].market)}</span>
+      </div>
+      <div class="fx-bars">${shown.map(x => `
+        <div class="fx-bar-row${isMine(x) ? ' mine' : ''}" title="${esc(`${x.market}, ${x.district}: min ${x.min}, max ${x.max}, modal ${x.modal} (${x.variety}, ${x.date})`)}">
+          <div class="fx-bar-label">${esc(x.market.replace(/^APMC\s+/i, ''))}<span>${esc(x.district)}</span></div>
+          <div class="fx-bar-track">
+            <div class="fx-bar-range" style="left:${pct(x.min || x.modal)}%;width:${Math.max(1, pct(x.max || x.modal) - pct(x.min || x.modal))}%"></div>
+            <div class="fx-bar-fill" style="width:${pct(x.modal)}%"></div>
+          </div>
+          <div class="fx-bar-val">${fmt(x.modal)}</div>
+        </div>`).join('')}</div>
+      <div class="fx-muted">Modal price per quintal; the light band shows each market's min–max. ${mine.length ? `<b>${esc(district)}</b> markets are highlighted. ` : ''}Source: Agmarknet via data.gov.in, ${esc(all[0].date)}.</div>`;
+  }
   function setStat(v, sub) {
     if ($('fx-mandi-stat')) $('fx-mandi-stat').textContent = v;
     if ($('fx-mandi-stat-sub')) $('fx-mandi-stat-sub').textContent = sub;
@@ -511,7 +583,19 @@
       .fx-day.ok{border-color:var(--leaf,#6eb834);background:#f4faee}
       .fx-dn{font-weight:600}.fx-ic{font-size:20px;line-height:1.4}.fx-t{font-weight:600}.fx-r{color:var(--dim,#6b7c69)}
       .fx-s{margin-top:2px;font-size:10px}.fx-day.ok .fx-s{color:#2f7a14}.fx-day:not(.ok) .fx-s{color:#b45309}
-      @media(max-width:640px){.fx-wx{grid-template-columns:repeat(7,82px)}}`));
+      @media(max-width:640px){.fx-wx{grid-template-columns:repeat(7,82px)}}
+      .fx-chart{margin:14px 0;padding:12px 14px;border:1px solid var(--border2,#dfe9d6);border-radius:12px;background:#fff}
+      .fx-chart-title{font-weight:700;margin-bottom:6px}
+      .fx-chart-stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;margin-bottom:10px}
+      .fx-bars{display:flex;flex-direction:column;gap:5px;margin-bottom:8px}
+      .fx-bar-row{display:grid;grid-template-columns:150px 1fr 70px;gap:8px;align-items:center;font-size:12px}
+      .fx-bar-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fx-bar-label span{display:block;font-size:10px;color:var(--dim,#6b7c69)}
+      .fx-bar-track{position:relative;height:14px;background:#f3f6f0;border-radius:7px;overflow:hidden}
+      .fx-bar-range{position:absolute;top:0;bottom:0;background:#dfead3}
+      .fx-bar-fill{position:absolute;left:0;top:4px;height:6px;border-radius:3px;background:#7aa65a}
+      .fx-bar-row.mine .fx-bar-fill{background:#d97706}.fx-bar-row.mine .fx-bar-label{font-weight:700;color:#92400e}
+      .fx-bar-val{text-align:right;font-family:'JetBrains Mono',monospace;font-weight:600}
+      @media(max-width:640px){.fx-bar-row{grid-template-columns:105px 1fr 62px}}`));
   }
 
   // ── boot ────────────────────────────────────────────────
