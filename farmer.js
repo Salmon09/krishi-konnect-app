@@ -459,8 +459,12 @@
     const mapWrap = $('india-map')?.closest('div');
     if (j?.live && j.rows?.length) {
       title.textContent = 'Live Mandi Prices (APMC)';
-      desc.textContent = `${j.scope === 'district' ? district : state} · ${f.crop || 'all crops'} · Rs per quintal`;
-      if (tag) { tag.textContent = `Agmarknet · ${j.rows[0].date || 'today'}`; tag.style.color = 'var(--leaf)'; }
+      const dName = j.district_resolved || district;
+      desc.textContent = `${j.scope === 'district' ? dName + ' district' : state} · ${f.crop || 'all crops'} · Rs per quintal`;
+      if (tag) {
+        tag.textContent = `Agmarknet · ${j.rows[0].date || 'today'}${j.stale ? ' (last available)' : ''}`;
+        tag.style.color = j.stale ? '#b45309' : 'var(--leaf)';
+      }
       $('mandi-table').innerHTML = '<thead><tr><th>Crop</th><th>Market</th><th>Modal Price</th><th>Range</th><th>Date</th></tr></thead><tbody>'
         + j.rows.map(r => `<tr>
             <td><strong>${esc(r.commodity)}</strong><div style="font-size:10px;color:var(--dim)">${esc(r.variety)}</div></td>
@@ -470,7 +474,7 @@
             <td style="font-size:11px;color:var(--dim)">${esc(r.date)}</td></tr>`).join('') + '</tbody>';
       if ($('nearby-section')) $('nearby-section').style.display = 'none';
       setStat('Live', 'Agmarknet via data.gov.in');
-      renderStateChart(f.crop, state, district, j.scope === 'district' ? j.rows : []);
+      renderStateChart(f.crop, state, j.district_resolved || district, j.scope === 'district' ? j.rows : []);
     } else {
       if (j?.live && !j.rows?.length) toast(`No live mandi prices found for ${f.crop || 'this crop'} in ${state} today.`);
       if (origRenderMandi) origRenderMandi();
