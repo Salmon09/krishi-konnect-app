@@ -2,7 +2,7 @@
 //
 // Env vars (Vercel → Settings → Environment Variables). Set at least one; free tiers first:
 //   GEMINI_API_KEY      GEMINI_MODEL    (default gemini-2.5-flash)        — free tier, reads images
-//   GROQ_API_KEY        GROQ_MODEL      (default llama-3.3-70b-versatile) — free tier, text only
+//   GROQ_API_KEY        GROQ_MODEL      (default openai/gpt-oss-120b)     — free tier, text only
 //   ANTHROPIC_API_KEY   ANTHROPIC_MODEL (default claude-sonnet-4-6)       — paid, reads images
 
 export const PROVIDERS = {
@@ -14,9 +14,9 @@ export const PROVIDERS = {
     call: callGemini,
   },
   groq: {
-    label: 'Llama 3.3 (Groq)',
+    label: 'GPT-OSS 120B (Groq)',
     key: () => process.env.GROQ_API_KEY,
-    model: () => process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+    model: () => process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
     vision: false,
     call: callGroq,
   },
@@ -105,6 +105,7 @@ async function callGroq({ system, messages, json, maxTokens, model, key }) {
     messages: [{ role: 'system', content: system }, ...messages],
   };
   if (json) body.response_format = { type: 'json_object' };
+  if (/gpt-oss/i.test(model)) { body.reasoning_effort = 'low'; body.max_tokens = maxTokens + 1024; } // reasoning tokens share the budget
   const r = await postJSON('https://api.groq.com/openai/v1/chat/completions', { Authorization: `Bearer ${key}` }, body);
   const text = r?.choices?.[0]?.message?.content?.trim();
   if (!text) throw new Error('Groq returned no text');
@@ -126,7 +127,7 @@ async function callClaude({ system, messages, image, maxTokens, model, key }) {
   return text;
 }
 
-export async function postJSON(url, headers, body, timeoutMs = 25_000) {
+export async function postJSON(url, headers, body, timeoutMs = 50_000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
