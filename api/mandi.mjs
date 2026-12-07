@@ -1,18 +1,23 @@
 // api/mandi.mjs — live mandi prices from Agmarknet via data.gov.in
 // GET /api/mandi?state=Maharashtra&district=Latur&commodity=Soybean
-// → { live:true, scope:'district'|'state', rows:[{commodity,variety,market,district,state,min,max,modal,date}], source, fetched_at }
-// → { live:false, reason } if the service is unreachable (the app then shows labelled sample prices)
+// → { live:true, scope:'district'|'state', rows:[...], district_resolved, stale, source, fetched_at }
+// → { live:false, reason } if nothing could be fetched and nothing is cached
 //
-// Key: DATA_GOV_IN_API_KEY if set (higher limits). Otherwise the public sample key that data.gov.in
-// shows on its API pages for anyone to try the API; it returns at most 10 rows per request,
-// so we filter on the server (state, district, commodity) and page through the results.
+// Key: DATA_GOV_IN_API_KEY if set. Otherwise the public sample key that data.gov.in shows on its API
+// pages. That key is shared by many people, returns 10 rows per request and is often rate-limited
+// (HTTP 429), so this route makes as few calls as possible:
+//   - one paged query per (state, crop); the district is filtered here, not on data.gov.in
+//   - a typed place like "Udgir" is mapped to its district ("Latur") with the free geocoder
+//   - results are cached 6 h in memory and on Vercel's CDN; if data.gov.in refuses, the last good
+//     result (up to 48 h old) is returned and marked stale
 import { getJSON, clean } from './_llm.mjs';
+import { geocode } from './_weather.mjs';
 
 const RESOURCE = process.env.MANDI_RESOURCE_ID || '9ef84268-d588-465a-a308-a864a43d0070';
 const PUBLIC_SAMPLE_KEY = '579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b';
-const MAX_PAGES = 6;
+const FRESH_MS = 6 * 3600e3;
+const STALE_MS = 48 * 3600e3;
 
-// App crop name → Agmarknet commodity name(s). The API needs the exact name; we also match loosely.
 export const COMMODITY = {
   soybean: ['Soyabean'], soyabean: ['Soyabean'],
   tomato: ['Tomato'], onion: ['Onion'], potato: ['Potato'], wheat: ['Wheat'], maize: ['Maize'],
@@ -24,8 +29,9 @@ export const COMMODITY = {
   jowar: ['Jowar(Sorghum)'], bajra: ['Bajra(Pearl Millet/Cumbu)'],
 };
 
-const cache = new Map();
+const cache = new Map(); // `${state}|${crop}` -> { t, rows }
 const num = v => { const n = Number(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function normRow(rec) {
   const r = {};
@@ -43,20 +49,27 @@ function normRow(rec) {
   };
 }
 
-/** One filtered query, paged. Returns [] when nothing matches. */
-async function query(key, filters) {
+async function getPage(url) {
+  try { return await getJSON(url, 12_000); }
+  catch (e) {
+    if (/429/.test(e.message)) { await sleep(1500); return getJSON(url, 12_000); } // one polite retry
+    throw e;
+  }
+}
+
+/** One filtered, paged query (max 8 pages). */
+async function query(key, filters, maxPages = 8) {
   const qs = Object.entries(filters).filter(([, v]) => v)
     .map(([k, v]) => `filters[${k}]=${encodeURIComponent(v)}`).join('&');
   const base = `https://api.data.gov.in/resource/${RESOURCE}?api-key=${encodeURIComponent(key)}&format=json&${qs}`;
   const rows = [];
   let offset = 0;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const r = await getJSON(`${base}&limit=100&offset=${offset}`, 12_000);
+  for (let page = 0; page < maxPages; page++) {
+    const r = await getPage(`${base}&limit=100&offset=${offset}`);
     const recs = r.records || [];
     rows.push(...recs.map(normRow));
-    const total = Number(r.total) || 0;
     offset += recs.length;
-    if (!recs.length || offset >= total) break;
+    if (!recs.length || offset >= (Number(r.total) || 0)) break;
   }
   return rows;
 }
@@ -69,23 +82,38 @@ export function matchesCrop(row, crop) {
   return names.some(n => com === n || com.includes(n.split('(')[0].trim())) || com.includes(c);
 }
 
-/** Most specific first: district + crop → district (any crop) → state + crop → state. */
-async function findRows(key, state, district, crop) {
-  const names = crop ? (COMMODITY[crop.toLowerCase()] || [crop]) : [null];
-  if (district) {
-    for (const name of names) {
-      const rows = await query(key, { 'state.keyword': state, district, commodity: name });
-      if (rows.length) return { rows, scope: 'district' };
+/** All rows for a state (+ crop), cached. Returns { rows, t, stale }. */
+async function stateRows(key, state, crop) {
+  const ck = `${state}|${crop}`.toLowerCase();
+  const hit = cache.get(ck);
+  if (hit && Date.now() - hit.t < FRESH_MS) return { ...hit, stale: false };
+  try {
+    let rows = [];
+    if (crop) {
+      for (const name of (COMMODITY[crop.toLowerCase()] || [crop])) {
+        rows = await query(key, { 'state.keyword': state, commodity: name });
+        if (rows.length) break;
+      }
+    } else {
+      rows = await query(key, { 'state.keyword': state }, 3);
     }
-    const any = (await query(key, { 'state.keyword': state, district })).filter(r => matchesCrop(r, crop));
-    if (any.length) return { rows: any, scope: 'district' };
+    const entry = { t: Date.now(), rows };
+    cache.set(ck, entry);
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+    return { ...entry, stale: false };
+  } catch (e) {
+    if (hit && Date.now() - hit.t < STALE_MS) return { ...hit, stale: true };
+    throw e;
   }
-  for (const name of names) {
-    const rows = await query(key, { 'state.keyword': state, commodity: name });
-    if (rows.length) return { rows, scope: 'state' };
-  }
-  if (!crop) return { rows: await query(key, { 'state.keyword': state }), scope: 'state' };
-  return { rows: [], scope: 'state' };
+}
+
+/** "Udgir" → "Latur" (district), using the free geocoder. */
+async function resolveDistrict(text, state) {
+  if (!text) return '';
+  try {
+    const g = await geocode(text, state);
+    return g?.district ? g.district.replace(/\s+district$/i, '') : '';
+  } catch (_) { return ''; }
 }
 
 export default async function handler(req, res) {
@@ -95,30 +123,39 @@ export default async function handler(req, res) {
   const district = clean(q.district, 60);
   const crop = clean(q.commodity, 60);
 
-  const ck = `${state}|${district}|${crop}`.toLowerCase();
-  const hit = cache.get(ck);
-  if (hit && Date.now() - hit.t < 30 * 60e3) return send(res, hit);
-
-  try {
-    const { rows, scope } = await findRows(key, state, district, crop);
-    rows.sort((a, b) => (b.modal || 0) - (a.modal || 0));
-    const entry = { t: Date.now(), rows: rows.slice(0, 40), scope };
-    cache.set(ck, entry);
-    if (cache.size > 300) cache.clear();
-    return send(res, entry);
-  } catch (e) {
+  let data;
+  try { data = await stateRows(key, state, crop); }
+  catch (e) {
     console.warn('[mandi] failed:', e.message);
-    return res.status(200).json({ live: false, reason: 'Mandi price service unreachable right now' });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({
+      live: false,
+      reason: /429/.test(e.message) ? 'The free price service is busy right now. Try again in a few minutes.' : 'Mandi price service unreachable right now',
+    });
   }
-}
 
-function send(res, entry) {
-  res.setHeader('Cache-Control', 's-maxage=1800, stale-while-revalidate=3600');
+  let rows = data.rows.filter(r => matchesCrop(r, crop));
+  let scope = 'state', resolved = '';
+  if (district) {
+    const d = district.toLowerCase();
+    const byText = rows.filter(r => r.district.toLowerCase().includes(d) || r.market.toLowerCase().includes(d));
+    if (byText.length) { rows = byText; scope = 'district'; resolved = byText[0].district; }
+    else {
+      resolved = await resolveDistrict(district, state);
+      const r2 = resolved ? rows.filter(r => r.district.toLowerCase() === resolved.toLowerCase()) : [];
+      if (r2.length) { rows = r2; scope = 'district'; }
+    }
+  }
+  rows = rows.slice().sort((a, b) => (b.modal || 0) - (a.modal || 0)).slice(0, 60);
+
+  res.setHeader('Cache-Control', data.stale ? 'no-store' : 's-maxage=21600, stale-while-revalidate=86400');
   return res.status(200).json({
     live: true,
-    scope: entry.scope,
-    rows: entry.rows,
+    scope,
+    district_resolved: resolved,
+    stale: data.stale,
+    rows,
     source: 'Agmarknet via data.gov.in',
-    fetched_at: new Date(entry.t).toISOString(),
+    fetched_at: new Date(data.t).toISOString(),
   });
 }

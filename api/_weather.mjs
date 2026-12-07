@@ -11,23 +11,38 @@ function cached(key, ttlMs, fn) {
   return v;
 }
 
-/** Find a place in India. Prefers a result in the given state. */
+/**
+ * Find a place in India. Accepts "Udgir", "Udgir, Latur" or "Udgir, Latur, Maharashtra".
+ * The geocoder only understands single names, so we try each comma-separated part in turn
+ * (most specific first) and prefer a result whose district/state matches the other parts or the state.
+ */
 export function geocode(place, state = '') {
   const key = `geo:${place}|${state}`.toLowerCase();
   return cached(key, 7 * 864e5, async () => {
-    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(place)}&count=10&language=en&format=json&countryCode=IN`;
-    const r = await getJSON(url);
-    const results = r.results || [];
-    if (!results.length) return null;
+    const parts = String(place).split(/[,;/]+/).map(s => s.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const hints = [...parts.slice(1), state].map(s => s.toLowerCase()).filter(Boolean);
     const st = state.toLowerCase();
-    const best = (st && results.find(x => (x.admin1 || '').toLowerCase().includes(st))) || results[0];
-    return {
-      name: best.name,
-      district: best.admin2 || '',
-      state: best.admin1 || '',
-      lat: best.latitude,
-      lon: best.longitude,
-    };
+    for (const name of parts) {
+      const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=en&format=json&countryCode=IN`;
+      const r = await getJSON(url);
+      const results = r.results || [];
+      if (!results.length) continue;
+      const text = x => `${x.admin2 || ''} ${x.admin3 || ''} ${x.admin1 || ''}`.toLowerCase();
+      const best = results.find(x => hints.length && hints.every(h => text(x).includes(h)))
+        || results.find(x => hints.some(h => text(x).includes(h)))
+        || (st && results.find(x => (x.admin1 || '').toLowerCase().includes(st)))
+        || (st ? null : results[0]);
+      if (!best) continue;
+      return {
+        name: best.name,
+        district: best.admin2 || '',
+        state: best.admin1 || '',
+        lat: best.latitude,
+        lon: best.longitude,
+      };
+    }
+    return null;
   });
 }
 
