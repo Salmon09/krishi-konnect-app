@@ -4,6 +4,7 @@
 import {
   PROVIDERS, availableProviders, callLLM, rateLimited, readBody, readImage, clean,
 } from './_llm.mjs';
+import { BANNED } from './triage.mjs';
 
 const LANGS = {
   auto: 'the same language the farmer writes in (English, Hindi, Marathi, or any other Indian language)',
@@ -42,7 +43,20 @@ How to answer:
 - Keep it under 180 words. Plain text; you may use "-" for list items and **bold** for key terms. No tables.`;
 }
 
-function normaliseMessages(messages) {
+/** Banned/restricted pesticides mentioned in a free-text reply (case-insensitive, whole words). */
+export function bannedMentions(text) {
+  return BANNED.filter(b => new RegExp(`\\b${b}\\b`, 'i').test(String(text)));
+}
+
+/** Append a clear warning when the model names a banned pesticide, even in passing. */
+export function withSafetyNote(text) {
+  const hits = bannedMentions(text);
+  if (!hits.length) return { text, warnings: [] };
+  const note = `⚠ ${hits.join(', ')} ${hits.length > 1 ? 'are' : 'is'} banned or restricted in India — do not use ${hits.length > 1 ? 'them' : 'it'}. Ask your KVK for a registered alternative.`;
+  return { text: `${text}\n\n${note}`, warnings: [note] };
+}
+
+export function normaliseMessages(messages) {
   if (!Array.isArray(messages)) return [];
   const out = [];
   for (const m of messages.slice(-MAX_TURNS)) {
@@ -80,8 +94,12 @@ export default async function handler(req, res) {
 
   try {
     const image = readImage(body._img_b64, body._img_mime);
-    const r = await callLLM({ system, messages, image, prefer: body.llm });
-    return res.status(200).json({ response: r.text, provider: r.provider, label: r.label, model: r.model, fallback: r.fallback });
+    const r = await callLLM({ system, messages, image, prefer: body.llm, crop: body.context?.crop || '' });
+    const safe = withSafetyNote(r.text);
+    return res.status(200).json({
+      response: safe.text, warnings: safe.warnings,
+      provider: r.provider, label: r.label, model: r.model, fallback: r.fallback,
+    });
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message, details: e.details });
   }

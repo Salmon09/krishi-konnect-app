@@ -4,8 +4,18 @@
 //   GEMINI_API_KEY      GEMINI_MODEL    (default gemini-2.5-flash)        — free tier, reads images
 //   GROQ_API_KEY        GROQ_MODEL      (default openai/gpt-oss-120b)     — free tier, text only
 //   ANTHROPIC_API_KEY   ANTHROPIC_MODEL (default claude-sonnet-4-6)       — paid, reads images
+//   KRISHIGPT_URL       KRISHIGPT_TOKEN (optional)                         — our own model server
+//                       (model/krishigpt/serve.py); chat only, never for JSON reports or photos
 
 export const PROVIDERS = {
+  krishigpt: {
+    label: 'KrishiGPT (ours)',
+    key: () => process.env.KRISHIGPT_URL,
+    model: () => process.env.KRISHIGPT_MODEL || 'krishigpt-small',
+    vision: false,
+    chatOnly: true,          // a 17M model cannot produce the structured JSON reports
+    call: callKrishiGPT,
+  },
   gemini: {
     label: 'Gemini',
     key: () => process.env.GEMINI_API_KEY,
@@ -28,7 +38,8 @@ export const PROVIDERS = {
     call: callClaude,
   },
 };
-const ORDER = ['gemini', 'groq', 'claude'];
+// KrishiGPT answers the advisor chat first; hosted models take over if it is down or unsure.
+const ORDER = ['krishigpt', 'gemini', 'groq', 'claude'];
 
 export function availableProviders() {
   return ORDER.filter(p => PROVIDERS[p].key());
@@ -45,8 +56,9 @@ export function availableProviders() {
  * @param {number} [o.maxTokens]
  * @returns {Promise<{text:string,provider:string,label:string,model:string,fallback:boolean}>}
  */
-export async function callLLM({ system, messages, image = null, prefer, json = false, maxTokens = 1024 }) {
-  const avail = availableProviders();
+export async function callLLM({ system, messages, image = null, prefer, json = false, maxTokens = 1024, crop = '' }) {
+  // Structured (JSON) reports and photo questions need a large model.
+  const avail = availableProviders().filter(p => !(PROVIDERS[p].chatOnly && (json || image)));
   if (!avail.length) throw Object.assign(new Error('No AI engine configured on the server'), { status: 503 });
 
   const first = PROVIDERS[prefer] && avail.includes(prefer) ? prefer : avail[0];
@@ -59,7 +71,7 @@ export async function callLLM({ system, messages, image = null, prefer, json = f
     const p = PROVIDERS[id];
     try {
       const text = await p.call({
-        system, messages, image: p.vision ? image : null, json, maxTokens, model: p.model(), key: p.key(),
+        system, messages, image: p.vision ? image : null, json, maxTokens, model: p.model(), key: p.key(), crop,
       });
       return { text, provider: id, label: p.label, model: p.model(), fallback: id !== first, sawImage: !!(image && p.vision) };
     } catch (e) {
@@ -81,6 +93,18 @@ export function parseJSON(text) {
 }
 
 // ── providers ────────────────────────────────────────────────
+/** Our own model (model/krishigpt/serve.py). It is single-turn: it sees the latest question + crop. */
+async function callKrishiGPT({ messages, maxTokens, key, crop }) {
+  const question = [...messages].reverse().find(m => m.role === 'user')?.content || '';
+  const headers = process.env.KRISHIGPT_TOKEN ? { Authorization: `Bearer ${process.env.KRISHIGPT_TOKEN}` } : {};
+  const r = await postJSON(`${key.replace(/\/+$/, '')}/generate`, headers,
+    { question: question.slice(0, 500), crop: clean(crop, 40), max_new_tokens: Math.min(maxTokens, 200) }, 25_000);
+  const text = String(r?.text || '').trim();
+  // Too short to be useful -> let a larger model answer instead.
+  if (text.length < 20) throw new Error('KrishiGPT returned no usable answer');
+  return text;
+}
+
 async function callGemini({ system, messages, image, json, maxTokens, model, key }) {
   const contents = messages.map((m, i) => {
     const parts = [{ text: m.content }];

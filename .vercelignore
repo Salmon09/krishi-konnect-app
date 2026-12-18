@@ -1,4 +1,7 @@
-main.py
-knowledge_base.py
-requirements.txt
+backend-python/
+tests/
+docs/
+node_modules/
 *.py
+scripts/
+model/

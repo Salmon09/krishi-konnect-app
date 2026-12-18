@@ -1,0 +1,15 @@
+{
+  "name": "krishikonnect",
+  "version": "2.1.0",
+  "private": true,
+  "description": "AI crop-health advisor PWA for Indian farmers \u2014 Vercel serverless API + static frontend",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check-syntax.mjs",
+    "dev": "vercel dev"
+  }
+}

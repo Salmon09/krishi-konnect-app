@@ -1,4 +1,4 @@
-const CACHE_VERSION   = 'v2';
+const CACHE_VERSION   = 'v3';
 const STATIC_CACHE    = `krishikonnect-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE   = `krishikonnect-dynamic-${CACHE_VERSION}`;
 const OFFLINE_PAGE    = '/offline.html';
@@ -10,6 +10,9 @@ const STATIC_ASSETS = [
   '/manifest.json',
   '/style.css',
   '/pwa.css',
+  '/advisor.js',
+  '/farmer.js',
+  '/agronomist.js',
   '/icon-192.png',
   '/icon-512.png',
   OFFLINE_PAGE
@@ -51,7 +54,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetch(request).catch(() => new Response(
         JSON.stringify({ error: 'Offline — AI features unavailable.' }),
-        { headers: { 'Content-Type': 'application/json' } }
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
       ))
     );
     return;
@@ -62,7 +65,8 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetch(request)
         .then(res => {
-          caches.open(DYNAMIC_CACHE).then(c => c.put(request, res.clone()));
+          const copy = res.clone();   // clone before the page consumes the body
+          caches.open(DYNAMIC_CACHE).then(c => c.put(request, copy));
           return res;
         })
         .catch(() => caches.match('/index.html').then(c => c || caches.match(OFFLINE_PAGE)))
@@ -74,8 +78,10 @@ self.addEventListener('fetch', event => {
   event.respondWith(
     caches.match(request).then(cached => {
       const network = fetch(request).then(res => {
-        if (res && res.status === 200)
-          caches.open(DYNAMIC_CACHE).then(c => c.put(request, res.clone()));
+        if (res && res.status === 200) {
+          const copy = res.clone();   // clone before the page consumes the body
+          caches.open(DYNAMIC_CACHE).then(c => c.put(request, copy));
+        }
         return res;
       }).catch(() => cached);
       return cached || network;
