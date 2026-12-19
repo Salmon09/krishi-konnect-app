@@ -1,6 +1,6 @@
 # KrishiKonnect
 
-![PyTorch](https://img.shields.io/badge/PyTorch-own%20GPT%20from%20scratch-EE4C2C?logo=pytorch&logoColor=white) ![LLM](https://img.shields.io/badge/LLM-Gemini%20%C2%B7%20Groq%20%C2%B7%20Claude-4285F4?logo=googlegemini&logoColor=white) ![Multi-Agent](https://img.shields.io/badge/AI-4--agent%20vision%20diagnosis-8A2BE2) ![FastAPI](https://img.shields.io/badge/FastAPI-Python%20backend-009688?logo=fastapi&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-serverless%20Node-000000?logo=vercel&logoColor=white) ![PWA](https://img.shields.io/badge/PWA-offline%20capable-5A0FC8?logo=pwa&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-own%20GPT%20from%20scratch-EE4C2C?logo=pytorch&logoColor=white) ![LLM](https://img.shields.io/badge/LLM-Gemini%20%C2%B7%20Groq%20%C2%B7%20Claude-4285F4?logo=googlegemini&logoColor=white) ![Agentic AI](https://img.shields.io/badge/Agentic%20AI-tool%20calling-8A2BE2) ![RAG](https://img.shields.io/badge/RAG-BM25%20%2B%20citations-2E7D32) ![FastAPI](https://img.shields.io/badge/FastAPI-Python%20backend-009688?logo=fastapi&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-serverless%20Node-000000?logo=vercel&logoColor=white) ![PWA](https://img.shields.io/badge/PWA-offline%20capable-5A0FC8?logo=pwa&logoColor=white)
 
 **An AI crop-health advisor for Indian smallholder farmers.** It is an installable PWA
 with three serverless AI routes, plus **KrishiGPT**, our own language model trained from scratch,
@@ -15,9 +15,36 @@ Live: https://krishi-konnect-app-odl2.vercel.app (Agronomist console: [/dashboar
 |---|---|---|
 | **Farmer** | Crop, stage, place and symptoms (plus an optional photo) produce a farm report. The report covers the likely problem, an honest certainty level, what to do today, organic and chemical options with doses, and which forecast days are safe to spray. | `POST /api/triage` |
 | **Agronomist** | A case queue with photo-based structured diagnosis. Each case gets a differential, field checks, cultural, biological and chemical control, and escalation criteria. | `POST /api/diagnose` |
-| **KrishiAI chat** | A multilingual advisor (English, Hindi, Marathi). KrishiGPT answers first, and a hosted model takes over if it is down or unsure. It supports voice input and read-aloud, and keeps farmer context such as crop, place and stage. | `POST /api/chat` |
+| **KrishiAI agent** | A multilingual advisor (English, Hindi, Marathi) that **decides which tools to use**: it searches the crop knowledge base (RAG), checks the 7-day weather, looks up mandi prices and safety-checks every pesticide before answering with cited sources. The tool steps are shown under each answer. Voice input and read-aloud included. | `POST /api/agent` (fallback `POST /api/chat`) |
 | **Virtual Agronomist console** (`/dashboard/`) | Upload a leaf photo and pick crop, stage and state. Pixel maths measures the yellow (chlorosis) and brown (necrosis) area, a 28-state knowledge base adds the soil, season and regional threats, and four AI agents (PathoVision, RegionalGrounded, BioTherapeutic, YieldPrognostic) stream their findings into separate panels live. | `POST /api/diagnose-agentic` (Python backend) |
 | **Mandi** | Live Agmarknet prices from data.gov.in. A typed place such as "Udgir" is resolved to its district. Results are cached for 6 hours, and stale data is labelled as stale. | `GET /api/mandi` |
+
+## Core AI concepts in this project
+
+| Concept | Where it lives | What it does |
+|---|---|---|
+| **LLM / Generative AI** | `api/_llm.mjs` | Gemini → Groq → Claude provider chain generates farm reports, diagnoses and advice, with schema validation and a banned-pesticide filter. |
+| **RAG** | `api/_retrieval.mjs`, `api/_knowledge.mjs` | 47 curated documents (ICAR-style disease profiles with doses and pre-harvest intervals, agro-climatic regions, schemes, crop x state profiles) indexed with **BM25**. Retrieved passages go into the model's context and are cited by id, e.g. `[disease:early_blight]`. |
+| **Agentic AI (tool calling)** | `api/_agent.mjs`, `api/_tools.mjs` | The model chooses tools in a loop (max 5 steps): `search_crop_knowledge`, `get_weather`, `get_mandi_prices`, `check_pesticide`. Native function calling on Gemini, OpenAI-style tools on Groq as fallback. Every step is returned as a trace. |
+| **Transformer** | `model/krishigpt/` | KrishiGPT: a ~17M-parameter decoder-only transformer written from scratch in PyTorch (tokenizer, attention, pretraining, SFT, evaluation, serving). |
+
+```
+farmer question
+      │
+      ▼
+ ┌──────────┐  decides  ┌───────────────────────┐
+ │   LLM    │──────────▶│ search_crop_knowledge │──▶ BM25 over 47 docs (RAG)
+ │  agent   │◀──────────│ get_weather           │──▶ Open-Meteo 7-day forecast
+ │  loop    │  results  │ get_mandi_prices      │──▶ Agmarknet (data.gov.in)
+ └────┬─────┘           │ check_pesticide       │──▶ India banned/restricted list
+      │ final answer    └───────────────────────┘
+      ▼
+ answer + cited sources + tool trace + safety note
+```
+
+Tests: `tests/agent.test.mjs` drives the loop with a scripted fake LLM (tool choice, results fed back,
+step cap, Groq fallback, safety warning) and checks retrieval quality on farmer phrasing.
+Rebuild the corpus after editing the Python knowledge bases: `python scripts/build_knowledge.py`.
 
 ## Engineering highlights
 
@@ -52,7 +79,9 @@ index.html + advisor.js + farmer.js + agronomist.js        (static PWA, Chart.js
 api/  (Vercel serverless, Node 20, ES modules)
   _llm.mjs      provider chain, JSON parsing, rate limit, input hygiene
   _weather.mjs  Open-Meteo geocoding + 7-day forecast
-  chat.mjs      advisor chat
+  agent.mjs     tool-calling agent route   (_agent.mjs loop, _tools.mjs tools)
+  _retrieval.mjs BM25 retrieval over _knowledge.mjs (RAG corpus)
+  chat.mjs      plain advisor chat (fallback, KrishiGPT)
   triage.mjs    farmer report  (+ banned-pesticide list)
   diagnose.mjs  agronomist diagnosis
   mandi.mjs     Agmarknet prices with caching

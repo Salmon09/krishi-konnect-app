@@ -116,24 +116,24 @@ async function resolveDistrict(text, state) {
   } catch (_) { return ''; }
 }
 
-export default async function handler(req, res) {
+/**
+ * Prices for a crop near a place. Shared by GET /api/mandi and the agent's get_mandi_prices tool.
+ * @returns {Promise<{live:boolean, scope?:string, district_resolved?:string, stale?:boolean, rows?:object[], fetched_at?:string, reason?:string}>}
+ */
+export async function fetchMandi({ state = 'Maharashtra', district = '', crop = '' } = {}) {
   const key = process.env.DATA_GOV_IN_API_KEY || PUBLIC_SAMPLE_KEY;
-  const q = req.query || Object.fromEntries(new URL(req.url, 'http://x').searchParams);
-  const state = clean(q.state, 60) || 'Maharashtra';
-  const district = clean(q.district, 60);
-  const crop = clean(q.commodity, 60);
-
+  state = clean(state, 60) || 'Maharashtra';
+  district = clean(district, 60);
+  crop = clean(crop, 60);
   let data;
   try { data = await stateRows(key, state, crop); }
   catch (e) {
     console.warn('[mandi] failed:', e.message);
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json({
+    return {
       live: false,
       reason: /429/.test(e.message) ? 'The free price service is busy right now. Try again in a few minutes.' : 'Mandi price service unreachable right now',
-    });
+    };
   }
-
   let rows = data.rows.filter(r => matchesCrop(r, crop));
   let scope = 'state', resolved = '';
   if (district) {
@@ -147,15 +147,13 @@ export default async function handler(req, res) {
     }
   }
   rows = rows.slice().sort((a, b) => (b.modal || 0) - (a.modal || 0)).slice(0, 60);
+  return { live: true, scope, district_resolved: resolved, stale: data.stale, rows, fetched_at: new Date(data.t).toISOString() };
+}
 
-  res.setHeader('Cache-Control', data.stale ? 'no-store' : 's-maxage=21600, stale-while-revalidate=86400');
-  return res.status(200).json({
-    live: true,
-    scope,
-    district_resolved: resolved,
-    stale: data.stale,
-    rows,
-    source: 'Agmarknet via data.gov.in',
-    fetched_at: new Date(data.t).toISOString(),
-  });
+export default async function handler(req, res) {
+  const q = req.query || Object.fromEntries(new URL(req.url, 'http://x').searchParams);
+  const r = await fetchMandi({ state: q.state, district: q.district, crop: q.commodity });
+  if (!r.live) { res.setHeader('Cache-Control', 'no-store'); return res.status(200).json(r); }
+  res.setHeader('Cache-Control', r.stale ? 'no-store' : 's-maxage=21600, stale-while-revalidate=86400');
+  return res.status(200).json({ ...r, source: 'Agmarknet via data.gov.in' });
 }

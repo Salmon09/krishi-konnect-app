@@ -87,6 +87,20 @@
     const d = el('div', { class: `msg ${role}` });
     const bubble = el('div', { class: 'bubble' }, role === 'ai' ? format(text) : esc(text).replace(/\n/g, '<br>'));
     d.appendChild(bubble);
+    if (role === 'ai' && meta.trace && meta.trace.length) {
+      // Agent reasoning path: which tools the model chose to call, in order.
+      const tr = el('details', { class: 'ka-trace' });
+      tr.appendChild(el('summary', {}, `🔧 ${meta.trace.length} tool step${meta.trace.length > 1 ? 's' : ''}${meta.sources && meta.sources.length ? ' · ' + meta.sources.length + ' sources' : ''}`));
+      const ol = el('ol');
+      meta.trace.forEach(t => { const li = el('li'); li.textContent = t; ol.appendChild(li); });
+      tr.appendChild(ol);
+      if (meta.sources && meta.sources.length) {
+        const src = el('div', { class: 'ka-sources' });
+        src.textContent = 'Sources: ' + meta.sources.join(', ');
+        tr.appendChild(src);
+      }
+      d.appendChild(tr);
+    }
 
     const foot = el('div', { class: 'msg-time' });
     foot.textContent = meta.time || time();
@@ -245,6 +259,8 @@
       .ka-src{opacity:.75}.ka-src-off{color:#b45309;opacity:1}
       .ka-icon-btn{border:0;background:none;cursor:pointer;font-size:12px;margin-left:6px;padding:0;opacity:.7}
       .ka-icon-btn:hover{opacity:1}
+      .ka-trace{margin:4px 0 2px;font-size:11.5px;opacity:.85;max-width:92%}.ka-trace summary{cursor:pointer}
+      .ka-trace ol{margin:4px 0 4px 18px;padding:0}.ka-trace li{margin:2px 0}.ka-sources{font-family:monospace;font-size:10.5px;opacity:.8}
       .ka-muted{font-size:11px;opacity:.7;margin-left:6px}
       .ka-active-label{margin-left:auto;font-size:10px;color:var(--leaf,#16a34a);font-family:'JetBrains Mono',monospace}
       .ka-dots{display:inline-flex;gap:4px}.ka-dots i{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.4;animation:ka-b 1s infinite}
@@ -271,20 +287,28 @@
     renderTyping();
 
     let reply, meta;
+    const payload = {
+      llm: S.engine,
+      context: S.ctx,
+      messages: S.history.slice(-12).map(({ role, content }) => ({ role, content })),
+    };
+    const post = url => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok || !d.response) throw new Error(d.error || `HTTP ${r.status}`); return d; });
     try {
-      const r = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          llm: S.engine,
-          context: S.ctx,
-          messages: S.history.slice(-12).map(({ role, content }) => ({ role, content })),
-        }),
-      });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok || !data.response) throw new Error(data.error || `HTTP ${r.status}`);
+      let data;
+      // Agent first (it decides which tools to use); plain chat if the agent is unavailable or
+      // the farmer picked our own KrishiGPT engine, which does not do tool calling.
+      if (S.engine !== 'krishigpt') {
+        try { data = await post('/api/agent'); }
+        catch (e) { console.warn('[KrishiAI] agent unavailable, using plain chat:', e.message); }
+      }
+      if (!data) data = await post('/api/chat');
       reply = data.response;
-      meta = { source: data.label || data.provider, fallback: !!data.fallback, time: time() };
+      meta = {
+        source: data.label || data.provider, fallback: !!data.fallback, time: time(),
+        trace: Array.isArray(data.trace) ? data.trace.map(t => t.summary).slice(0, 8) : [],
+        sources: Array.isArray(data.sources) ? data.sources.slice(0, 6) : [],
+      };
     } catch (e) {
       console.warn('[KrishiAI] backend unavailable, using offline answer:', e.message);
       reply = typeof window.getLocalAnswer === 'function'

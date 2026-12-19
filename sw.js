@@ -1,4 +1,4 @@
-const CACHE_VERSION   = 'v4';
+const CACHE_VERSION   = 'v5';
 const STATIC_CACHE    = `krishikonnect-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE   = `krishikonnect-dynamic-${CACHE_VERSION}`;
 const OFFLINE_PAGE    = '/offline.html';
