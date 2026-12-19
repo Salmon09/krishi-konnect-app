@@ -118,7 +118,7 @@ pytest -q
 ```
 
 Open `/dashboard/?api=http://127.0.0.1:8000` to point the console at a local backend
-(the choice is remembered). Without `?api=` it uses the deployed backend.
+(the choice is remembered). Without `?api=` it uses the deployed backend at https://krishikonnect-api.onrender.com (Render free plan: the first request after idle takes ~30-60 s).
 
 ## Project report
 

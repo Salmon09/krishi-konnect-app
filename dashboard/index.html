@@ -564,7 +564,7 @@ Awaiting pathological diagnostics to calculate 14-day recovery curves...
             const fromQuery = new URLSearchParams(location.search).get("api");
             let saved = null;
             try { if (fromQuery) localStorage.setItem("krishiai_api", fromQuery); saved = localStorage.getItem("krishiai_api"); } catch (e) {}
-            return (fromQuery || saved || "https://krishiai-backend-jgvb.onrender.com").replace(/\/$/, "");
+            return (fromQuery || saved || "https://krishikonnect-api.onrender.com").replace(/\/$/, "");
         })();
         let uploadedFileObject = null;
         let activeCVMode = "hsv"; // Set default to HSV channel mode configuration
