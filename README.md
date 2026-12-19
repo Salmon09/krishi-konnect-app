@@ -5,7 +5,7 @@ with three serverless AI routes, plus **KrishiGPT**, our own language model trai
 which answers the advisor chat. Each route combines an LLM with live weather and
 mandi prices for the farmer's location.
 
-Live: https://krishi-konnect-app.vercel.app
+Live: https://krishi-konnect-app-odl2.vercel.app (Agronomist console: [/dashboard/](https://krishi-konnect-app-odl2.vercel.app/dashboard/))
 
 ## What it does
 
