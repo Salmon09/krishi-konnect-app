@@ -1,0 +1,4 @@
+# Tell GitHub's language bar which files are documentation, not app code.
+docs/** linguist-documentation
+privacy-policy.html linguist-documentation
+offline.html linguist-documentation

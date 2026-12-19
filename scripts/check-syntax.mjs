@@ -4,7 +4,7 @@ import { readdirSync } from 'node:fs';
 
 const files = [
   ...readdirSync('api').filter(f => /\.m?js$/.test(f)).map(f => `api/${f}`),
-  'advisor.js', 'farmer.js', 'agronomist.js', 'sw.js',
+  'app.js', 'advisor.js', 'farmer.js', 'agronomist.js', 'sw.js', 'dashboard/console.js',
 ];
 let failed = 0;
 for (const f of files) {

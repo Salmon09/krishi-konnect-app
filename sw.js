@@ -1,4 +1,4 @@
-const CACHE_VERSION   = 'v3';
+const CACHE_VERSION   = 'v4';
 const STATIC_CACHE    = `krishikonnect-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE   = `krishikonnect-dynamic-${CACHE_VERSION}`;
 const OFFLINE_PAGE    = '/offline.html';
@@ -10,6 +10,7 @@ const STATIC_ASSETS = [
   '/manifest.json',
   '/style.css',
   '/pwa.css',
+  '/app.js',
   '/advisor.js',
   '/farmer.js',
   '/agronomist.js',

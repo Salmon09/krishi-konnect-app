@@ -1,5 +1,7 @@
 # KrishiKonnect
 
+![PyTorch](https://img.shields.io/badge/PyTorch-own%20GPT%20from%20scratch-EE4C2C?logo=pytorch&logoColor=white) ![LLM](https://img.shields.io/badge/LLM-Gemini%20%C2%B7%20Groq%20%C2%B7%20Claude-4285F4?logo=googlegemini&logoColor=white) ![Multi-Agent](https://img.shields.io/badge/AI-4--agent%20vision%20diagnosis-8A2BE2) ![FastAPI](https://img.shields.io/badge/FastAPI-Python%20backend-009688?logo=fastapi&logoColor=white) ![Vercel](https://img.shields.io/badge/Vercel-serverless%20Node-000000?logo=vercel&logoColor=white) ![PWA](https://img.shields.io/badge/PWA-offline%20capable-5A0FC8?logo=pwa&logoColor=white)
+
 **An AI crop-health advisor for Indian smallholder farmers.** It is an installable PWA
 with three serverless AI routes, plus **KrishiGPT**, our own language model trained from scratch,
 which answers the advisor chat. Each route combines an LLM with live weather and
